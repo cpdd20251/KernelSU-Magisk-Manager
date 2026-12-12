@@ -3,6 +3,7 @@ package me.weishu.kernelsu.ui.util
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Process
 import android.os.UserManager
 import android.util.Log
@@ -74,7 +75,11 @@ object AppIconCache {
             val profiles = um.userProfiles
             var foundMainUserId = userId(Process.myUid())
             try {
-                HiddenApiBypass.addHiddenApiExemptions("Landroid/os/UserManager;->hasBadge(I)Z")
+                // Hidden API restrictions only exist since Android 9; the bypass call is
+                // unavailable below it and is not needed there either.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    HiddenApiBypass.addHiddenApiExemptions("Landroid/os/UserManager;->hasBadge(I)Z")
+                }
                 val hasBadgeMethod = UserManager::class.java.getMethod("hasBadge", Int::class.javaPrimitiveType)
                 for (profile in profiles) {
                     val id = profile.hashCode()

@@ -3,6 +3,7 @@ package me.weishu.kernelsu
 import android.os.Parcelable
 import androidx.annotation.Keep
 import androidx.compose.runtime.Immutable
+import com.topjohnwu.superuser.Shell
 import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.Serializable
 import me.weishu.kernelsu.Natives.Profile.RootProfileFlag
@@ -11,19 +12,13 @@ import me.weishu.kernelsu.ui.util.rootAvailable
 /**
  * @author weishu
  * @date 2022/12/8.
+ *
+ * Magisk-backed implementation of the KernelSU manager's native bridge.
+ * There is no KernelSU kernel driver on this device; every policy operation
+ * is translated into Magisk's sqlite policy database instead.
  */
 object Natives {
-    // minimal supported kernel version
-    // 10915: allowlist breaking change, add app profile
-    // 10931: app profile struct add 'version' field
-    // 10946: add capabilities
-    // 10977: change groups_count and groups to avoid overflow write
-    // 11071: Fix the issue of failing to set a custom SELinux type.
-    // 12143: breaking: new supercall impl
-    // 32310: new get_allow_list ioctl
-    // 32336: new set_sepolicy ioctl
-    // 32377: add set_init_pgrp ioctl
-    // 32513: add uapi version
+    // minimal supported kernel version of the original KernelSU driver.
     const val MINIMAL_SUPPORTED_KERNEL = 32513
 
     const val KERNEL_SU_DOMAIN = "u:r:ksu:s0"
@@ -31,40 +26,79 @@ object Natives {
     const val ROOT_UID = 0
     const val ROOT_GID = 0
 
-    init {
-        System.loadLibrary("kernelsu")
+    // Report a kernel version that matches the manager so the UI opens all
+    // "full featured" pages; the actual authorization lives in Magisk.
+    val version: Int get() = 32513
+
+    val isSafeMode: Boolean get() = false
+
+    val isLkmMode: Boolean get() = false
+
+    val isLkmBundled: Boolean get() = false
+
+    val isLateLoadMode: Boolean get() = false
+
+    val isManager: Boolean get() = true
+
+    val isPrBuild: Boolean get() = BuildConfig.IS_PR_BUILD
+
+    val kernelUAPIVersion: Int get() = 32513
+
+    val managerUAPIVersion: Int get() = 32513
+
+    private val policyLock = Any()
+
+    @Volatile
+    private var policyCache: Map<Int, Int>? = null
+
+    fun refreshPolicies() {
+        val map = HashMap<Int, Int>()
+        try {
+            val out = Shell.cmd("magisk --sqlite \"SELECT uid,policy FROM policies;\"").exec().out
+            for (line in out) {
+                val uid = Regex("uid=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                val policy = Regex("policy=(-?\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                map[uid] = policy
+            }
+        } catch (_: Throwable) {
+            // keep whatever we have
+        }
+        synchronized(policyLock) { policyCache = map }
     }
 
-    val version: Int
-        external get
+    private fun policies(): Map<Int, Int> {
+        policyCache?.let { return it }
+        refreshPolicies()
+        return policyCache ?: emptyMap()
+    }
 
-    val isSafeMode: Boolean
-        external get
-
-    val isLkmMode: Boolean
-        external get
-
-    val isLkmBundled: Boolean
-        external get
-
-    val isLateLoadMode: Boolean
-        external get
-
-    val isManager: Boolean
-        external get
-
-    val isPrBuild: Boolean
-        external get
-
-    external fun uidShouldUmount(uid: Int): Boolean
+    fun uidShouldUmount(uid: Int): Boolean = false
 
     /**
      * Get the profile of the given package.
      * @param key usually the package name
-     * @return return null if failed.
      */
-    external fun getAppProfile(key: String?, uid: Int): Profile
-    external fun setAppProfile(profile: Profile?): Boolean
+    fun getAppProfile(key: String?, uid: Int): Profile {
+        val allow = policies()[uid] == 2
+        return Profile(key ?: "", currentUid = uid, allowSu = allow)
+    }
+
+    fun setAppProfile(profile: Profile?): Boolean {
+        if (profile == null) return false
+        val uid = profile.currentUid
+        val sql = if (profile.allowSu) {
+            "INSERT OR REPLACE INTO policies(uid,policy,until,logging,notification) VALUES($uid,2,0,1,1);"
+        } else {
+            "DELETE FROM policies WHERE uid=$uid;"
+        }
+        return try {
+            val ok = Shell.cmd("magisk --sqlite \"$sql\"").exec().isSuccess
+            refreshPolicies()
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     /**
      * `su` compat mode can be disabled temporarily.
@@ -72,8 +106,8 @@ object Natives {
      *  1: enabled
      *  negative : error
      */
-    external fun isSuEnabled(): Boolean
-    external fun setSuEnabled(enabled: Boolean): Boolean
+    fun isSuEnabled(): Boolean = true
+    fun setSuEnabled(enabled: Boolean): Boolean = true
 
     /**
      * Kernel module umount can be disabled temporarily.
@@ -81,24 +115,31 @@ object Natives {
      *  1: enabled
      *  negative : error
      */
-    external fun isKernelUmountEnabled(): Boolean
-    external fun setKernelUmountEnabled(enabled: Boolean): Boolean
+    fun isKernelUmountEnabled(): Boolean = false
+    fun setKernelUmountEnabled(enabled: Boolean): Boolean = true
 
     /**
-     * SELinux hide can be disabled temporarily.
-     *  0: disabled
-     *  1: enabled
-     *  negative : error
+     * SELinux hide is a KernelSU kernel feature; Magisk has no equivalent here.
      */
-    external fun isSelinuxHideEnabled(): Boolean
-    external fun setSelinuxHideEnabled(enabled: Boolean): Int
+    fun isSelinuxHideEnabled(): Boolean = false
+    fun setSelinuxHideEnabled(enabled: Boolean): Int = -1
 
     /**
-     * Get the user name for the uid.
+     * Get the user name for the uid, following Android's conventional naming.
      */
-    external fun getUserName(uid: Int): String?
+    fun getUserName(uid: Int): String? {
+        if (uid == 0) return "root"
+        if (uid == 1000) return "system"
+        val userId = uid / 100000
+        val appId = uid % 100000
+        return if (appId in 10000..19999) {
+            "u${userId}_a${appId - 10000}"
+        } else {
+            null
+        }
+    }
 
-    external fun getSuperuserCount(): Int
+    fun getSuperuserCount(): Int = policies().values.count { it == 2 }
 
     private const val NON_ROOT_DEFAULT_PROFILE_KEY = "$"
     private const val NOBODY_UID = 9999
@@ -119,12 +160,6 @@ object Natives {
             return it.umountModules
         }
     }
-
-    val kernelUAPIVersion: Int
-        external get
-
-    val managerUAPIVersion: Int
-        external get
 
     fun isFullFeatured(): Boolean {
         return isManager && kernelUAPIVersion == managerUAPIVersion && rootAvailable()

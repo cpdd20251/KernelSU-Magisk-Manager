@@ -44,7 +44,8 @@ fun MiuixKernelSUTheme(
 
     val resolvedKeyColor: Color? = when {
         appSettings.keyColor != 0 -> Color(appSettings.keyColor)
-        appSettings.colorMode.isMonet ->
+        appSettings.colorMode.isMonet &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context).primary
             else dynamicLightColorScheme(context).primary
 

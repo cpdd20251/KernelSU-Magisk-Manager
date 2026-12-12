@@ -148,7 +148,7 @@ fun AppProfileScreenMiuix(
                         appUid = state.uid,
                         sharedUserId = if (state.isUidGroup) state.sharedUserId else "",
                         appVersionName = if (state.isUidGroup) "" else (state.appGroup.primary.packageInfo.versionName ?: ""),
-                        appVersionCode = if (state.isUidGroup) 0L else state.appGroup.primary.packageInfo.longVersionCode,
+                        appVersionCode = if (state.isUidGroup) 0L else androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(state.appGroup.primary.packageInfo),
                         profile = state.profile,
                         isUidGroup = state.isUidGroup,
                         isSpecialApp = state.appGroup.primary.special,

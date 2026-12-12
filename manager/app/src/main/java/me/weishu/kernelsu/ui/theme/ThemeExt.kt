@@ -35,7 +35,12 @@ fun rememberKernelSUColorScheme(
 ): ColorScheme {
     val context = LocalContext.current
     val seed = if (seedColor == Color.Unspecified) {
-        (if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+        } else {
+            // Dynamic color needs Android 12+; use the Material baseline seed below it.
+            Color(0xFF6750A4)
+        }
     } else {
         seedColor
     }

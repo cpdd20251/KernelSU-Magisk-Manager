@@ -35,6 +35,7 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -154,20 +155,35 @@ class DownloadService : Service() {
                         val total = body.contentLength()
 
                         ensureActive()
-                        val values = ContentValues().apply {
-                            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                            put(MediaStore.Downloads.IS_PENDING, 1)
-                        }
-                        val downloadUri = contentResolver.insert(
-                            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                            values
-                        ) ?: throw IOException("Failed to create download")
-                        pendingUri = downloadUri
-                        displayName = downloadUri.getFileName(this@DownloadService) ?: fileName
+                        val downloadUri: Uri
+                        val output: java.io.OutputStream
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                put(MediaStore.Downloads.IS_PENDING, 1)
+                            }
+                            downloadUri = contentResolver.insert(
+                                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                                values
+                            ) ?: throw IOException("Failed to create download")
+                            pendingUri = downloadUri
+                            displayName = downloadUri.getFileName(this@DownloadService) ?: fileName
 
-                        val output = contentResolver.openOutputStream(downloadUri)
-                            ?: throw IOException("Failed to open download")
+                            output = contentResolver.openOutputStream(downloadUri)
+                                ?: throw IOException("Failed to open download")
+                        } else {
+                            // MediaStore.Downloads needs Android 10+; below it write to the
+                            // app's own external directory (no storage permission required).
+                            val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                ?: filesDir
+                            if (!dir.exists()) dir.mkdirs()
+                            val file = File(dir, fileName)
+                            downloadUri = Uri.fromFile(file)
+                            pendingUri = downloadUri
+                            displayName = fileName
+                            output = FileOutputStream(file)
+                        }
                         output.use { fos ->
                             val buf = ByteArray(8 * 1024)
                             var soFar = 0L
@@ -188,13 +204,15 @@ class DownloadService : Service() {
                     }
 
                     ensureActive()
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.IS_PENDING, 0)
+                        }
+                        if (contentResolver.update(published, values, null, null) != 1) {
+                            throw IOException("Failed to publish download")
+                        }
+                        displayName = published.getFileName(this@DownloadService) ?: displayName
                     }
-                    if (contentResolver.update(published, values, null, null) != 1) {
-                        throw IOException("Failed to publish download")
-                    }
-                    displayName = published.getFileName(this@DownloadService) ?: displayName
                     published
                 }
                 ensureActive()

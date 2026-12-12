@@ -65,6 +65,7 @@
     <string name="install">安装</string>
     <string name="reboot">重启</string>
     <string name="settings">设置</string>
+    <string name="hide">隐藏</string>
     <string name="reboot_soft">软重启</string>
     <string name="reboot_userspace">用户空间重启</string>
     <string name="reboot_recovery">重启到 Recovery</string>

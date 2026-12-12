@@ -28,6 +28,7 @@ import me.weishu.kernelsu.data.registry.copyForInstall
 import me.weishu.kernelsu.ksuApp
 import okhttp3.OkHttpClient
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -84,22 +85,13 @@ fun createRootShell(globalMnt: Boolean = false): Shell {
     val builder = Shell.Builder.create()
     return try {
         if (globalMnt) {
-            builder.build(getKsuDaemonPath(), "debug", "su", "-g")
+            builder.build("su", "-mm")
         } else {
-            builder.build(getKsuDaemonPath(), "debug", "su")
+            builder.build("su")
         }
     } catch (e: Throwable) {
-        Log.w(TAG, "ksu failed: ", e)
-        try {
-            if (globalMnt) {
-                builder.build("su", "-mm")
-            } else {
-                builder.build("su")
-            }
-        } catch (e: Throwable) {
-            Log.e(TAG, "su failed: ", e)
-            builder.build("sh")
-        }
+        Log.e(TAG, "su failed: ", e)
+        builder.build("sh")
     }
 }
 
@@ -134,18 +126,47 @@ private suspend fun readFeatureValue(args: String): Long? = withContext(Dispatch
 }
 
 fun install() {
-    val start = SystemClock.elapsedRealtime()
-    val libadbroot = File(ksuApp.applicationInfo.nativeLibraryDir, "libadbroot.so").absolutePath
-    val result = execKsud("install --libadbroot $libadbroot --data-path ${ksuApp.applicationInfo.deviceProtectedDataDir}", true)
-    Log.w(TAG, "install result: $result, cost: ${SystemClock.elapsedRealtime() - start}ms")
+    // Magisk backend: there is no ksud daemon to install.
+    Log.i(TAG, "install skipped (Magisk backend)")
 }
 
 fun listModules(): String {
     val shell = getRootShell()
-
-    val out = shell.newJob()
-        .add("${getKsuDaemonPath()} module list").to(ArrayList(), null).exec().out
-    return out.joinToString("\n").ifBlank { "[]" }
+    val script = "for d in /data/adb/modules/*; do [ -d \"\$d\" ] || continue; id=\${d##*/}; echo \"###\$id\"; cat \"\$d/module.prop\" 2>/dev/null; echo; [ -e \"\$d/disable\" ] && echo \"__disable=1\"; [ -e \"\$d/update\" ] && echo \"__update=1\"; [ -e \"\$d/remove\" ] && echo \"__remove=1\"; [ -d \"\$d/webroot\" ] && echo \"__web=1\"; [ -e \"\$d/action.sh\" ] && echo \"__action=1\"; [ -e \"\$d/metamodule\" ] && echo \"__metamodule=1\"; echo \"###\"; done"
+    val out = shell.newJob().add(script).to(ArrayList(), null).exec().out
+    val props = LinkedHashMap<String, MutableMap<String, String>>()
+    var current: String? = null
+    for (line in out) {
+        if (line.startsWith("###")) {
+            val id = line.removePrefix("###").trim()
+            current = if (id.isEmpty()) null else id.also { props[it] = HashMap() }
+            continue
+        }
+        val id = current ?: continue
+        val idx = line.indexOf('=')
+        if (idx > 0) props[id]?.put(line.substring(0, idx).trim(), line.substring(idx + 1).trim())
+    }
+    val array = JSONArray()
+    for ((id, map) in props) {
+        val obj = JSONObject()
+        obj.put("id", id)
+        obj.put("name", map["name"] ?: id)
+        obj.put("author", map["author"] ?: "Unknown")
+        obj.put("version", map["version"] ?: "Unknown")
+        obj.put("versionCode", map["versionCode"]?.toIntOrNull() ?: 0)
+        obj.put("description", map["description"] ?: "")
+        obj.put("enabled", map["__disable"] == null)
+        obj.put("update", map["__update"] != null)
+        obj.put("remove", map["__remove"] != null)
+        obj.put("updateJson", map["updateJson"] ?: "")
+        obj.put("web", map["__web"] != null)
+        obj.put("action", map["__action"] != null)
+        obj.put("metamodule", if (map["__metamodule"] != null) 1 else 0)
+        obj.put("actionIcon", "")
+        obj.put("webuiIcon", "")
+        array.put(obj)
+    }
+    return array.toString()
 }
 
 fun getModuleCount(): Int {
@@ -162,25 +183,25 @@ fun getSuperuserCount(): Int {
 
 fun toggleModule(id: String, enable: Boolean): Boolean {
     val cmd = if (enable) {
-        "module enable $id"
+        "rm -f /data/adb/modules/$id/disable"
     } else {
-        "module disable $id"
+        "touch /data/adb/modules/$id/disable"
     }
-    val result = execKsud(cmd, true)
+    val result = getRootShell().newJob().add(cmd).exec().isSuccess
     Log.i(TAG, "$cmd result: $result")
     return result
 }
 
 fun undoUninstallModule(id: String): Boolean {
-    val cmd = "module undo-uninstall $id"
-    val result = execKsud(cmd, true)
+    val cmd = "rm -f /data/adb/modules/$id/remove"
+    val result = getRootShell().newJob().add(cmd).exec().isSuccess
     Log.i(TAG, "undo uninstall module $id result: $result")
     return result
 }
 
 fun uninstallModule(id: String): Boolean {
-    val cmd = "module uninstall $id"
-    val result = execKsud(cmd, true)
+    val cmd = "rm -rf /data/adb/modules/$id"
+    val result = getRootShell().newJob().add(cmd).exec().isSuccess
     Log.i(TAG, "uninstall module $id result: $result")
     return result
 }
@@ -236,8 +257,8 @@ fun flashModule(
             onStderr(message)
             return FlashResult(1, message, false)
         }
-        val cmd = "module install ${file.absolutePath}"
-        val result = flashWithIO("${getKsuDaemonPath()} $cmd", onStdout, onStderr)
+        val cmd = "magisk --install-module ${file.absolutePath}"
+        val result = flashWithIO(cmd, onStdout, onStderr)
         Log.i("KernelSU", "install module $uri result: $result")
         return FlashResult(result)
     } finally {
@@ -261,7 +282,7 @@ fun runModuleAction(
     }
 
     val result = withNewRootShell(true) {
-        newJob().add("${getKsuDaemonPath()} module action $moduleId")
+        newJob().add("sh /data/adb/modules/$moduleId/action.sh")
             .to(stdoutCallback, stderrCallback).exec()
     }
 
@@ -543,7 +564,7 @@ private fun readMagic(channel: DataSourceChannel): String {
 
 fun reboot(reason: String = "") {
     if (reason == "soft_reboot") {
-        execKsud("soft-reboot", true, true)
+        getRootShell().newJob().add("setprop ctl.restart zygote").exec()
         return
     }
     val shell = getRootShell()
@@ -620,10 +641,9 @@ suspend fun getLoadedBlockableModules(): List<String> = withContext(Dispatchers.
 }
 
 fun hasMagisk(): Boolean {
-    val shell = getRootShell(true)
-    val result = shell.newJob().add("which magisk").exec()
-    Log.i(TAG, "has magisk: ${result.isSuccess}")
-    return result.isSuccess
+    // Magisk backend fork: Magisk is the root provider here, not a conflict.
+    Log.i(TAG, "has magisk: false (Magisk backend)")
+    return false
 }
 
 fun isSepolicyValid(rules: String?): Boolean {
