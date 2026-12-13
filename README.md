@@ -68,7 +68,20 @@
 4. “安装”页执行的是 **Magisk 的 boot 修补**：选择 boot.img / init_boot.img 修补后保存到 Download，或直接安装（修补当前 boot 分区并写回，写入前自动备份原 boot）。这里**不会**安装 KernelSU 内核（含 KernelSU root 驱动的那个内核镜像）。
 5. 需要 Zygisk 模块时，先装 Magisk 自带的 Zygisk 或 Zygisk Next，再装对应模块（如 Shamiko / Zygisk Assistant），按各自说明重启。
 
-只要满足“Android 8.1+ 且有 Magisk root”，名单外机型就能正常使用本管理器；不满足（例如没有可用的 Magisk 方案）则无法使用。
+只要满足“Android 8.0+ 且有 Magisk root”，名单外机型就能正常使用本管理器；不满足（例如没有可用的 Magisk 方案）则无法使用。
+
+## 下载 APK
+
+不想自己编译的话，直接下发布包：
+
+| 版本 | 说明 | 下载 |
+|---|---|---|
+| **v3.3.1-magisk.3（最新）** | 修复安装页“空间不足”误报；实机验证「直接安装」可写回 boot | [KernelSU_Magisk_v3.3.1-3.apk](https://github.com/cpdd20251/KernelSU-Magisk-Manager/releases/download/v3.3.1-magisk.3/KernelSU_Magisk_v3.3.1-3.apk) |
+| v3.3.1-magisk.2 | 首个发布版：Magisk boot 修补安装页、隐藏方式选择器 | [KernelSU_Magisk_v3.3.1-2.apk](https://github.com/cpdd20251/KernelSU-Magisk-Manager/releases/download/v3.3.1-magisk.2/KernelSU_Magisk_v3.3.1-2.apk) |
+
+- 全部版本见 [Releases](https://github.com/cpdd20251/KernelSU-Magisk-Manager/releases)。
+- APK 为 debug 签名，与相邻版本签名相同，可直接覆盖升级。
+- 需要设备**已有 Magisk root**，Android **8.0+**；本 APK 不提供 root，也不安装 KernelSU 内核。
 
 ## 构建
 
