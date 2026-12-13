@@ -12,7 +12,11 @@ else
   W=/data/local/tmp/magisk-patch
 fi
 
-avail_kb() { df -k "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
+# awk is not present in this ROM's toybox, so parse df with the shell itself.
+avail_kb() {
+  set -- $(df -k "$1" 2>/dev/null | tail -n +2 | head -n 1)
+  echo "${4:-0}"
+}
 
 SOURCE="@SOURCE@"
 PARTITION="@PARTITION@"
