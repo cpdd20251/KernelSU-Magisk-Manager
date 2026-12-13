@@ -3,8 +3,16 @@
 #
 # The values below are replaced by the app before this script is executed.
 M=/data/adb/magisk
-W=/data/local/tmp/magisk-patch
 D=/storage/emulated/0/Download
+# Work in /cache when possible: it is a separate partition and on these pens
+# /data is routinely within a few MB of full. Fall back to /data/local/tmp.
+if mkdir -p /cache/magisk-patch 2>/dev/null && [ -w /cache/magisk-patch ]; then
+  W=/cache/magisk-patch
+else
+  W=/data/local/tmp/magisk-patch
+fi
+
+avail_kb() { df -k "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
 
 SOURCE="@SOURCE@"
 PARTITION="@PARTITION@"
@@ -16,6 +24,11 @@ RECOVERYMODE="@RECOVERYMODE@"
 
 export KEEPVERITY KEEPFORCEENCRYPT PATCHVBMETAFLAG
 
+# Never leave the workspace (boot dump + repacked image, tens of MB) behind:
+# /data on these devices is tiny and fills up quickly.
+cleanup() { cd / 2>/dev/null; rm -rf "$W"; }
+trap cleanup EXIT INT TERM HUP
+
 if [ -n "$PARTITION" ]; then
   BYNAME=$(ls -d /dev/block/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name 2>/dev/null | head -n1)
   [ -n "$BYNAME" ] || { echo "__ERR 找不到分区表"; exit 13; }
@@ -25,6 +38,24 @@ fi
 
 rm -rf "$W"
 mkdir -p "$W" || { echo "__ERR 创建临时目录失败"; exit 10; }
+
+# Unpacking and repacking needs roughly three copies of the image plus slack.
+# Check up front so the user gets a real message instead of a bare ENOSPC
+# somewhere in the middle of the patch.
+if [ -n "$PARTITION" ]; then
+  PSIZE=$(blockdev --getsize64 "$PART" 2>/dev/null)
+else
+  PSIZE=$(stat -c %s "$SOURCE" 2>/dev/null)
+fi
+case "$PSIZE" in ''|*[!0-9]*) PSIZE=33554432 ;; esac
+NEED_KB=$(( PSIZE / 1024 * 3 + 8192 ))
+WAVAIL=$(avail_kb "$W")
+case "$WAVAIL" in ''|*[!0-9]*) WAVAIL=0 ;; esac
+if [ "$WAVAIL" -lt "$NEED_KB" ]; then
+  echo "__ERR 存储空间不足：$W 只剩 $(( WAVAIL / 1024 )) MB，修补需要 $(( NEED_KB / 1024 )) MB"
+  exit 15
+fi
+
 cp -af "$M/." "$W/" || { echo "__ERR 复制 Magisk 工具失败"; exit 11; }
 cd "$W" || { echo "__ERR 进入临时目录失败"; exit 10; }
 
@@ -32,6 +63,13 @@ if [ -n "$PARTITION" ]; then
   dd if="$PART" of=boot.img bs=4096 2>/dev/null || { echo "__ERR 读取 boot 分区失败"; exit 12; }
   [ -s boot.img ] || { echo "__ERR 读取 boot 分区为空"; exit 12; }
   BK="$D/boot_backup-$(date +%Y%m%d_%H%M%S).img"
+  DBACK=$(avail_kb "$D")
+  case "$DBACK" in ''|*[!0-9]*) DBACK=0 ;; esac
+  NEEDB_KB=$(( PSIZE / 1024 + 4096 ))
+  if [ "$DBACK" -lt "$NEEDB_KB" ]; then
+    echo "__ERR Download 空间不足，放不下 boot 备份（约需 $(( NEEDB_KB / 1024 )) MB，可用 $(( DBACK / 1024 )) MB）"
+    exit 14
+  fi
   cp -f boot.img "$BK" || { echo "__ERR 备份 boot 分区到 Download 失败"; exit 14; }
   chmod 0644 "$BK"
   echo "__BACKUP $BK"
