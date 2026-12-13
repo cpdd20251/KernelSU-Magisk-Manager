@@ -39,12 +39,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import me.weishu.kernelsu.R
 import me.weishu.kernelsu.ui.component.dialog.rememberConfirmDialog
 import me.weishu.kernelsu.ui.theme.LocalEnableBlur
 import me.weishu.kernelsu.ui.util.BlurredBar
-import me.weishu.kernelsu.ui.util.LkmSelection
 import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -58,18 +56,15 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.ConvertFile
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
-import top.yukonga.miuix.kmp.icon.extended.MoveFile
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -129,35 +124,23 @@ internal fun InstallScreenMiuix(
                         SelectInstallMethod(
                             state = uiState,
                             onSelected = actions.onSelectMethod,
-                            onDownloadFile = actions.onDownloadFile,
                             onSelectBootImage = actions.onSelectBootImage,
                         )
                     }
                     AnimatedVisibility(
-                        visible = uiState.canSelectPartition,
+                        visible = uiState.canSelectPartition && uiState.displayPartitions.isNotEmpty(),
                         enter = expandVertically(),
                         exit = shrinkVertically()
                     ) {
-                        val isDownload = uiState.installMethod is InstallMethod.DownloadFile
-                        val partitionItems = if (isDownload) {
-                            uiState.remoteDisplayPartitions
-                        } else {
-                            uiState.displayPartitions
-                        }
-                        val partitionIndex = if (isDownload) {
-                            uiState.remotePartitionSelectionIndex
-                        } else {
-                            uiState.partitionSelectionIndex
-                        }
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp),
                         ) {
                             OverlayDropdownPreference(
-                                items = partitionItems,
-                                selectedIndex = partitionIndex,
-                                title = if (isDownload) {
+                                items = uiState.displayPartitions,
+                                selectedIndex = uiState.partitionSelectionIndex,
+                                title = if (uiState.slotSuffix.isEmpty()) {
                                     stringResource(R.string.install_select_partition)
                                 } else {
                                     "${stringResource(R.string.install_select_partition)} (${uiState.slotSuffix})"
@@ -173,70 +156,6 @@ internal fun InstallScreenMiuix(
                                 }
                             )
                         }
-                    }
-                    AnimatedVisibility(
-                        visible = uiState.canForceBackup,
-                        enter = expandVertically(),
-                        exit = shrinkVertically()
-                    ) {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                        ) {
-                            CheckboxPreference(
-                                title = stringResource(id = R.string.install_force_backup),
-                                checked = uiState.forceBackup,
-                                summary = stringResource(id = R.string.install_force_backup_summary),
-                                onCheckedChange = actions.onSelectForceBackup
-                            )
-                        }
-                    }
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                    ) {
-                        BasicComponent(
-                            title = stringResource(id = R.string.install_upload_lkm_file),
-                            summary = (uiState.lkmSelection as? LkmSelection.LkmUri)?.let {
-                                stringResource(id = R.string.selected_lkm, it.uri.lastPathSegment ?: "(file)")
-                            },
-                            onClick = actions.onUploadLkm,
-                            startAction = {
-                                Icon(
-                                    MiuixIcons.MoveFile,
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    contentDescription = null
-                                )
-                            },
-                            endActions = {
-                                if (uiState.lkmSelection is LkmSelection.LkmUri) {
-                                    IconButton(onClick = actions.onClearLkm) {
-                                        Icon(
-                                            MiuixIcons.Close,
-                                            modifier = Modifier.size(16.dp),
-                                            contentDescription = stringResource(android.R.string.cancel),
-                                            tint = colorScheme.onSurfaceVariantActions
-                                        )
-                                    }
-                                } else {
-                                    val layoutDirection = LocalLayoutDirection.current
-                                    Icon(
-                                        modifier = Modifier
-                                            .size(width = 10.dp, height = 16.dp)
-                                            .graphicsLayer {
-                                                scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
-                                            }
-                                            .align(Alignment.CenterVertically),
-                                        imageVector = MiuixIcons.Basic.ArrowRight,
-                                        contentDescription = null,
-                                        tint = colorScheme.onSurfaceVariantActions,
-                                    )
-                                }
-                            }
-                        )
                     }
                     Card(
                         modifier = Modifier
@@ -262,50 +181,29 @@ internal fun InstallScreenMiuix(
                         ) {
                             Column {
                                 CheckboxPreference(
-                                    title = stringResource(id = R.string.allow_shell),
-                                    checked = uiState.allowShell,
-                                    summary = stringResource(id = R.string.allow_shell_summary),
-                                    onCheckedChange = actions.onSelectAllowShell
+                                    title = stringResource(id = R.string.install_keep_verity),
+                                    checked = uiState.keepVerity,
+                                    summary = stringResource(id = R.string.install_keep_verity_summary),
+                                    onCheckedChange = actions.onSelectKeepVerity
                                 )
                                 CheckboxPreference(
-                                    title = stringResource(id = R.string.enable_adb),
-                                    checked = uiState.enableAdb,
-                                    summary = stringResource(id = R.string.enable_adb_summary),
-                                    onCheckedChange = actions.onSelectEnableAdb
+                                    title = stringResource(id = R.string.install_keep_forceencrypt),
+                                    checked = uiState.keepForceEncrypt,
+                                    summary = stringResource(id = R.string.install_keep_forceencrypt_summary),
+                                    onCheckedChange = actions.onSelectKeepForceEncrypt
                                 )
                                 CheckboxPreference(
-                                    title = stringResource(id = R.string.install_block_modules),
-                                    checked = uiState.blockModulesEnabled,
-                                    summary = stringResource(id = R.string.install_block_modules_warning),
-                                    onCheckedChange = actions.onSelectBlockModules
+                                    title = stringResource(id = R.string.install_patch_vbmeta_flag),
+                                    checked = uiState.patchVbmetaFlag,
+                                    summary = stringResource(id = R.string.install_patch_vbmeta_flag_summary),
+                                    onCheckedChange = actions.onSelectPatchVbmetaFlag
                                 )
-                                if (uiState.blockModulesEnabled) {
-                                    TextField(
-                                        value = uiState.blockModules,
-                                        onValueChange = actions.onBlockModulesChange,
-                                        label = stringResource(id = R.string.install_block_modules_list),
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            if (uiState.blockModulesValid) {
-                                                R.string.install_block_modules_summary
-                                            } else {
-                                                R.string.install_block_modules_invalid
-                                            }
-                                        ),
-                                        fontSize = 12.sp,
-                                        color = if (uiState.blockModulesValid) {
-                                            colorScheme.onSurfaceVariantSummary
-                                        } else {
-                                            colorScheme.error
-                                        },
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                                    )
-                                }
+                                CheckboxPreference(
+                                    title = stringResource(id = R.string.install_recovery_mode),
+                                    checked = uiState.recoveryMode,
+                                    summary = stringResource(id = R.string.install_recovery_mode_summary),
+                                    onCheckedChange = actions.onSelectRecoveryMode
+                                )
                             }
                         }
                     }
@@ -314,7 +212,7 @@ internal fun InstallScreenMiuix(
                             .fillMaxWidth()
                             .padding(top = 12.dp),
                         text = stringResource(id = R.string.install_next),
-                        enabled = uiState.installMethod != null && uiState.blockModulesValid,
+                        enabled = uiState.installMethod != null,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         onClick = actions.onNext
                     )
@@ -334,7 +232,6 @@ internal fun InstallScreenMiuix(
 private fun SelectInstallMethod(
     state: InstallUiState,
     onSelected: (InstallMethod) -> Unit,
-    onDownloadFile: () -> Unit,
     onSelectBootImage: () -> Unit,
 ) {
     val confirmDialog = rememberConfirmDialog(
@@ -348,7 +245,6 @@ private fun SelectInstallMethod(
     val onClick = { option: InstallMethod ->
         when (option) {
             is InstallMethod.SelectFile -> onSelectBootImage()
-            is InstallMethod.DownloadFile -> onDownloadFile()
             is InstallMethod.DirectInstall -> onSelected(option)
             is InstallMethod.DirectInstallToInactiveSlot -> confirmDialog.showConfirm(dialogTitle, dialogContent)
         }
@@ -371,7 +267,11 @@ private fun SelectInstallMethod(
             ) {
                 CheckboxPreference(
                     title = stringResource(id = option.label),
-                    summary = option.summary,
+                    summary = when (option) {
+                        is InstallMethod.SelectFile -> option.summary
+                        is InstallMethod.DirectInstall -> stringResource(R.string.install_direct_summary)
+                        is InstallMethod.DirectInstallToInactiveSlot -> stringResource(R.string.install_inactive_slot_summary)
+                    },
                     checked = option.javaClass == state.installMethod?.javaClass,
                     onCheckedChange = { onClick(option) },
                 )

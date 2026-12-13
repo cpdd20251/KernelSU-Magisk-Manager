@@ -563,16 +563,20 @@ private fun readMagic(channel: DataSourceChannel): String {
 }
 
 fun reboot(reason: String = "") {
-    if (reason == "soft_reboot") {
-        getRootShell().newJob().add("setprop ctl.restart zygote").exec()
-        return
-    }
-    val shell = getRootShell()
-    if (reason == "recovery") {
-        // KEYCODE_POWER = 26, hide incorrect "Factory data reset" message
-        ShellUtils.fastCmd(shell, "/system/bin/input keyevent 26")
-    }
-    ShellUtils.fastCmd(shell, "/system/bin/svc power reboot $reason || /system/bin/reboot $reason")
+    // Run off the main thread: lazily creating / using the root shell here
+    // blocks the UI thread and the click looks like a hang (ANR).
+    Thread {
+        if (reason == "soft_reboot") {
+            getRootShell().newJob().add("setprop ctl.restart zygote").exec()
+            return@Thread
+        }
+        val shell = getRootShell()
+        if (reason == "recovery") {
+            // KEYCODE_POWER = 26, hide incorrect "Factory data reset" message
+            ShellUtils.fastCmd(shell, "/system/bin/input keyevent 26")
+        }
+        ShellUtils.fastCmd(shell, "/system/bin/svc power reboot $reason || /system/bin/reboot $reason")
+    }.start()
 }
 
 fun rootAvailable(): Boolean {

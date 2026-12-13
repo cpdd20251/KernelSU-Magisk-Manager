@@ -2,6 +2,7 @@ package me.weishu.kernelsu.ui.screen.install
 
 import android.app.Activity
 import android.content.Intent
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
@@ -19,28 +20,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.dropUnlessResumed
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.weishu.kernelsu.R
-import me.weishu.kernelsu.getKernelVersion
 import me.weishu.kernelsu.ui.LocalUiMode
 import me.weishu.kernelsu.ui.UiMode
-import me.weishu.kernelsu.ui.component.choosekmidialog.ChooseKmiDialog
-import me.weishu.kernelsu.ui.component.dialog.DownloadDialog
+import me.weishu.kernelsu.ui.component.dialog.rememberConfirmDialog
 import me.weishu.kernelsu.ui.component.dialog.rememberLoadingDialog
 import me.weishu.kernelsu.ui.navigation3.LocalNavigator
-import me.weishu.kernelsu.ui.navigation3.Route
-import me.weishu.kernelsu.ui.screen.flash.FlashIt
-import me.weishu.kernelsu.ui.util.LkmSelection
-import me.weishu.kernelsu.ui.util.getAvailablePartitions
-import me.weishu.kernelsu.ui.util.getCurrentKmi
-import me.weishu.kernelsu.ui.util.getDefaultPartition
-import me.weishu.kernelsu.ui.util.getLoadedBlockableModules
-import me.weishu.kernelsu.ui.util.isBlockModulesValid
-import me.weishu.kernelsu.ui.util.getSlotSuffix
-import me.weishu.kernelsu.ui.util.isAbDevice
-import me.weishu.kernelsu.ui.util.probeRemoteBootPartitions
+import me.weishu.kernelsu.ui.util.MagiskBootPatch
 import me.weishu.kernelsu.ui.util.rootAvailable
 import top.yukonga.miuix.kmp.basic.SnackbarHostState as MiuixSnackbarHostState
 
@@ -53,81 +42,35 @@ fun InstallScreen() {
     val uiMode = LocalUiMode.current
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
-    var probeJob by remember { mutableStateOf<Job?>(null) }
     val loadingDialog = rememberLoadingDialog()
 
     var installMethod by rememberSaveable { mutableStateOf<InstallMethod?>(null) }
-    var downloadDialogShown by rememberSaveable { mutableStateOf(false) }
-    var remotePartitions by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var remotePartitionSelectionIndex by rememberSaveable { mutableIntStateOf(0) }
-    var lkmSelection by rememberSaveable { mutableStateOf<LkmSelection>(LkmSelection.KmiNone) }
+    var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var partitions by remember { mutableStateOf(emptyList<String>()) }
     var partitionSelectionIndex by rememberSaveable { mutableIntStateOf(0) }
-    var hasCustomSelected by rememberSaveable { mutableStateOf(false) }
-    val showChooseKmiDialog = rememberSaveable { mutableStateOf(false) }
+    var slotSuffix by remember { mutableStateOf("") }
     var advancedOptionsShown by rememberSaveable { mutableStateOf(false) }
-    var allowShell by rememberSaveable { mutableStateOf(false) }
-    var enableAdb by rememberSaveable { mutableStateOf(false) }
-    var forceBackup by rememberSaveable { mutableStateOf(false) }
-    var blockModulesEnabled by rememberSaveable { mutableStateOf(false) }
-    var blockModules by rememberSaveable { mutableStateOf("") }
-    var blockModulesPrefilled by rememberSaveable { mutableStateOf(false) }
-    // Blocking a module the device needs can bootloop it, so nothing is
-    // blocked unless the user explicitly opts in.
-    val effectiveBlockModules = if (blockModulesEnabled) blockModules else ""
-
-    // Pre-fill the block list with the known anti-root modules actually loaded
-    // on this device, once. It only takes effect once the user opts in.
-    LaunchedEffect(Unit) {
-        if (!blockModulesPrefilled) {
-            blockModulesPrefilled = true
-            val detected = getLoadedBlockableModules()
-            if (detected.isNotEmpty() && blockModules.isBlank()) {
-                blockModules = detected.joinToString(",")
-            }
-        }
-    }
-
-    val currentKmi by produceState(initialValue = "") { value = getCurrentKmi() }
-    val partitions by produceState(initialValue = emptyList()) { value = getAvailablePartitions() }
-    val defaultPartition by produceState(initialValue = "") { value = getDefaultPartition() }
+    var keepVerity by rememberSaveable { mutableStateOf(true) }
+    var keepForceEncrypt by rememberSaveable { mutableStateOf(true) }
+    var patchVbmetaFlag by rememberSaveable { mutableStateOf(false) }
+    var recoveryMode by rememberSaveable { mutableStateOf(false) }
     val rootAvailable by produceState(initialValue = false) { value = rootAvailable() }
-    val isAbDevice by produceState(initialValue = false) { value = isAbDevice() }
-    val isGkiDevice by produceState(initialValue = false) { value = getKernelVersion().isGKI() }
 
-    val selectFileTip = stringResource(id = R.string.select_file_tip, defaultPartition)
-    val selectFileTipNoGki = stringResource(id = R.string.select_file_tip_nogki)
-    val downloadFileMsg = stringResource(id = R.string.download_dialog_msg)
-    val installMethodOptions = remember(rootAvailable, isAbDevice, isGkiDevice, selectFileTip, selectFileTipNoGki, downloadFileMsg) {
-        buildList {
-            add(InstallMethod.SelectFile(summary = if (isGkiDevice) selectFileTip else selectFileTipNoGki))
-            add(InstallMethod.DownloadFile(summary = downloadFileMsg))
-            if (rootAvailable && isGkiDevice) {
-                add(InstallMethod.DirectInstall)
-                if (isAbDevice) add(InstallMethod.DirectInstallToInactiveSlot)
-            }
+    LaunchedEffect(Unit) {
+        val (list, suffix) = withContext(Dispatchers.IO) {
+            MagiskBootPatch.bootPartitions() to MagiskBootPatch.slotSuffix()
         }
-    }
-
-    val isOta = installMethod is InstallMethod.DirectInstallToInactiveSlot
-    val slotSuffix by produceState(initialValue = "", isOta) { value = getSlotSuffix(isOta) }
-    val defaultIndex = remember(partitions, defaultPartition) {
-        partitions.indexOf(defaultPartition).coerceAtLeast(0)
-    }
-
-    LaunchedEffect(partitions, defaultIndex, hasCustomSelected) {
-        if (partitions.isEmpty()) return@LaunchedEffect
-        if (!hasCustomSelected) {
-            partitionSelectionIndex = defaultIndex.coerceIn(0, partitions.lastIndex)
-        } else if (partitionSelectionIndex > partitions.lastIndex) {
-            partitionSelectionIndex = partitions.lastIndex
+        partitions = list
+        slotSuffix = suffix
+        if (list.isNotEmpty()) {
+            val preferred = list.indexOfFirst { it == "init_boot$suffix" }
+                .takeIf { it >= 0 }
+                ?: list.indexOfFirst { it == "boot$suffix" }.takeIf { it >= 0 }
+                ?: list.indexOfFirst { it == "init_boot" }.takeIf { it >= 0 }
+                ?: list.indexOfFirst { it == "boot" }.takeIf { it >= 0 }
+                ?: 0
+            partitionSelectionIndex = preferred.coerceIn(0, list.lastIndex)
         }
-    }
-
-    val displayPartitions = remember(partitions, defaultPartition) {
-        partitions.map { name -> if (defaultPartition == name) "$name (default)" else name }
-    }
-    val remoteDisplayPartitions = remember(remotePartitions, defaultPartition) {
-        remotePartitions.map { name -> if (defaultPartition == name) "$name (default)" else name }
     }
 
     fun showMessage(message: String) {
@@ -140,190 +83,160 @@ fun InstallScreen() {
         }
     }
 
-    val blockModulesInvalidMessage = stringResource(R.string.install_block_modules_invalid)
-    val onInstall = {
-        if (!isBlockModulesValid(effectiveBlockModules)) {
-            showMessage(blockModulesInvalidMessage)
-        } else installMethod?.let { method ->
-            navigator.push(
-                Route.Flash(
-                    when (method) {
-                        is InstallMethod.DownloadFile -> FlashIt.DownloadBoot(
-                            url = method.url ?: return@let,
-                            partition = method.partition ?: return@let,
-                            lkm = lkmSelection,
-                            allowShell = allowShell,
-                            enableAdb = enableAdb,
-                            backup = forceBackup,
-                            blockModules = effectiveBlockModules
-                        )
-                        else -> FlashIt.FlashBoot(
-                            boot = if (method is InstallMethod.SelectFile) method.uri else null,
-                            lkm = lkmSelection,
-                            ota = method is InstallMethod.DirectInstallToInactiveSlot,
-                            partition = partitions.getOrNull(partitionSelectionIndex),
-                            allowShell = allowShell,
-                            enableAdb = enableAdb,
-                            backup = method is InstallMethod.SelectFile && forceBackup,
-                            blockModules = effectiveBlockModules
-                        )
-                    }
-                )
+    fun options() = MagiskBootPatch.Options(
+        keepVerity = keepVerity,
+        keepForceEncrypt = keepForceEncrypt,
+        patchVbmetaFlag = patchVbmetaFlag,
+        recoveryMode = recoveryMode,
+    )
+
+    fun startPatchFile(uri: android.net.Uri) {
+        scope.launch {
+            loadingDialog.showLoading()
+            val result = withContext(Dispatchers.IO) {
+                MagiskBootPatch.patchSelectedFile(context, uri, options())
+            }
+            loadingDialog.hide()
+            showMessage(
+                if (result.success) {
+                    resources.getString(R.string.install_patch_done, result.output ?: "")
+                } else {
+                    resources.getString(R.string.install_patch_failed, result.message)
+                }
             )
         }
     }
 
-    ChooseKmiDialog(
-        show = showChooseKmiDialog.value,
-        onDismissRequest = { showChooseKmiDialog.value = false },
-        onSelected = { kmi ->
-            kmi?.let {
-                lkmSelection = LkmSelection.KmiString(it)
-                onInstall()
-            }
+    fun startDirectInstall(ota: Boolean) {
+        val partition = partitions.getOrNull(partitionSelectionIndex)
+        if (partition == null) {
+            showMessage(resources.getString(R.string.install_partition_missing))
+            return
         }
-    )
-
-    DownloadDialog(
-        show = downloadDialogShown,
-        onConfirm = { url ->
-            downloadDialogShown = false
-            probeJob?.cancel()
-            probeJob = scope.launch {
-                try {
-                    loadingDialog.showLoading()
-                    val result = probeRemoteBootPartitions(url)
-                    if (result.partitions.isEmpty()) {
-                        showMessage(resources.getString(R.string.download_no_boot_partition))
-                    } else {
-                        val defaultIdx = result.partitions.indexOf(defaultPartition).coerceAtLeast(0)
-                        remotePartitions = result.partitions
-                        remotePartitionSelectionIndex = defaultIdx
-                        installMethod = InstallMethod.DownloadFile(
-                            url = url,
-                            partition = result.partitions[defaultIdx],
-                            summary = downloadFileMsg,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    showMessage(
-                        resources.getString(R.string.download_probe_failed, e.message ?: "")
-                    )
-                } finally {
-                    loadingDialog.hide()
-                }
+        val target = if (ota) {
+            val other = if (slotSuffix == "_a") "_b" else "_a"
+            partitions.firstOrNull { it == "boot$other" }
+                ?: partitions.firstOrNull { it == "init_boot$other" }
+        } else {
+            partition
+        }
+        if (target == null) {
+            showMessage(resources.getString(R.string.install_partition_missing))
+            return
+        }
+        scope.launch {
+            loadingDialog.showLoading()
+            val result = withContext(Dispatchers.IO) {
+                MagiskBootPatch.directInstall(context, target, options())
             }
-        },
-        onDismiss = { downloadDialogShown = false }
-    )
-
-    val selectLkmLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (it.resultCode == Activity.RESULT_OK) {
-            it.data?.data?.let { uri ->
-                if (isKoFile(context, uri)) {
-                    lkmSelection = LkmSelection.LkmUri(uri)
+            loadingDialog.hide()
+            showMessage(
+                if (result.success) {
+                    resources.getString(R.string.install_flash_done, result.output ?: "")
                 } else {
-                    lkmSelection = LkmSelection.KmiNone
-                    showMessage(resources.getString(R.string.install_only_support_ko_file))
+                    resources.getString(R.string.install_flash_failed, result.message)
                 }
-            }
+            )
         }
     }
+
+    val directConfirm = rememberConfirmDialog(
+        onConfirm = { startDirectInstall(false) },
+        onDismiss = null,
+    )
+
     val selectImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         if (it.resultCode == Activity.RESULT_OK) {
             it.data?.data?.let { uri ->
-                installMethod = InstallMethod.SelectFile(uri, summary = if (isGkiDevice) selectFileTip else selectFileTipNoGki)
+                selectedFileName = queryFileName(context, uri)
+                installMethod = InstallMethod.SelectFile(uri)
             }
         }
     }
 
+    val selectFileSummary = if (selectedFileName != null) {
+        stringResource(R.string.install_selected_file, selectedFileName!!)
+    } else {
+        stringResource(R.string.install_select_file_summary)
+    }
+    val installMethodOptions = remember(rootAvailable, slotSuffix, selectFileSummary) {
+        buildList {
+            add(InstallMethod.SelectFile(summary = selectFileSummary))
+            if (rootAvailable) add(InstallMethod.DirectInstall)
+            if (rootAvailable && slotSuffix.isNotEmpty()) add(InstallMethod.DirectInstallToInactiveSlot)
+        }
+    }
+
+    val displayPartitions = remember(partitions) { partitions }
+    val canSelectPartition = installMethod is InstallMethod.DirectInstall ||
+            installMethod is InstallMethod.DirectInstallToInactiveSlot
+
     val state = InstallUiState(
         installMethod = installMethod,
-        lkmSelection = lkmSelection,
+        selectedFileName = selectedFileName,
         partitionSelectionIndex = partitionSelectionIndex,
         displayPartitions = displayPartitions,
-        remoteDisplayPartitions = remoteDisplayPartitions,
-        remotePartitionSelectionIndex = remotePartitionSelectionIndex,
-        currentKmi = currentKmi,
         slotSuffix = slotSuffix,
         installMethodOptions = installMethodOptions,
-        canSelectPartition = installMethod is InstallMethod.DirectInstall ||
-            installMethod is InstallMethod.DirectInstallToInactiveSlot ||
-            installMethod is InstallMethod.DownloadFile,
+        canSelectPartition = canSelectPartition,
         advancedOptionsShown = advancedOptionsShown,
-        allowShell = allowShell,
-        enableAdb = enableAdb,
-        forceBackup = forceBackup,
-        canForceBackup = installMethod is InstallMethod.SelectFile,
-        blockModulesEnabled = blockModulesEnabled,
-        blockModules = blockModules,
-        blockModulesValid = isBlockModulesValid(effectiveBlockModules),
+        keepVerity = keepVerity,
+        keepForceEncrypt = keepForceEncrypt,
+        patchVbmetaFlag = patchVbmetaFlag,
+        recoveryMode = recoveryMode,
     )
     val actions = InstallScreenActions(
         onBack = dropUnlessResumed { navigator.pop() },
         onSelectMethod = { method -> installMethod = method },
-        onDownloadFile = { downloadDialogShown = true },
         onSelectBootImage = {
-            selectImageLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
+            selectImageLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" })
         },
-        onUploadLkm = {
-            selectLkmLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
-        },
-        onClearLkm = { lkmSelection = LkmSelection.KmiNone },
         onSelectPartition = { index ->
-            hasCustomSelected = true
-            val method = installMethod
-            if (method is InstallMethod.DownloadFile) {
-                remotePartitionSelectionIndex = index
-                installMethod = method.copy(partition = remotePartitions.getOrNull(index))
-            } else {
-                partitionSelectionIndex = index
-            }
+            partitionSelectionIndex = index.coerceIn(0, (partitions.size - 1).coerceAtLeast(0))
         },
         onNext = {
-            val isLkmSelected = lkmSelection != LkmSelection.KmiNone
-            val isKmiUnknown = currentKmi.isBlank()
-            val isKmiUnresolved = when (installMethod) {
-                // The download flow extracts the KMI itself; no manual
-                // selection needed.
-                is InstallMethod.DownloadFile -> false
-                is InstallMethod.SelectFile -> true
-                else -> isKmiUnknown
+            when (installMethod) {
+                is InstallMethod.SelectFile -> {
+                    val uri = (installMethod as? InstallMethod.SelectFile)?.uri
+                    if (uri == null) {
+                        showMessage(resources.getString(R.string.install_select_first))
+                    } else {
+                        startPatchFile(uri)
+                    }
+                }
+
+                is InstallMethod.DirectInstall -> directConfirm.showConfirm(
+                    resources.getString(R.string.direct_install),
+                    resources.getString(R.string.install_direct_confirm),
+                )
+
+                is InstallMethod.DirectInstallToInactiveSlot -> startDirectInstall(true)
+                null -> Unit
             }
-            if (!isLkmSelected && isKmiUnresolved) {
-                showChooseKmiDialog.value = true
-            } else {
-                onInstall()
-            }
         },
-        onAdvancedOptionsClicked = {
-            advancedOptionsShown = !advancedOptionsShown
-        },
-        onSelectAllowShell = {
-            allowShell = it
-        },
-        onSelectEnableAdb = {
-            enableAdb = it
-        },
-        onSelectForceBackup = {
-            forceBackup = it
-        },
-        onSelectBlockModules = {
-            blockModulesEnabled = it
-        },
-        onBlockModulesChange = {
-            blockModules = it
-        }
+        onAdvancedOptionsClicked = { advancedOptionsShown = !advancedOptionsShown },
+        onSelectKeepVerity = { keepVerity = it },
+        onSelectKeepForceEncrypt = { keepForceEncrypt = it },
+        onSelectPatchVbmetaFlag = { patchVbmetaFlag = it },
+        onSelectRecoveryMode = { recoveryMode = it },
     )
 
     when (LocalUiMode.current) {
         UiMode.Miuix -> InstallScreenMiuix(state, actions, miuixSnackbarHost)
         UiMode.Material -> InstallScreenMaterial(state, actions, snackbarHost)
+    }
+}
+
+private fun queryFileName(context: android.content.Context, uri: android.net.Uri): String {
+    return try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx != -1 && cursor.moveToFirst()) cursor.getString(idx) else null
+            } ?: uri.lastPathSegment ?: uri.toString()
+    } catch (_: Throwable) {
+        uri.lastPathSegment ?: uri.toString()
     }
 }

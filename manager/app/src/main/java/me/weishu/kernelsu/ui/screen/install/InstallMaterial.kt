@@ -14,16 +14,11 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -48,7 +43,6 @@ import me.weishu.kernelsu.ui.component.material.SegmentedRadioItem
 import me.weishu.kernelsu.ui.component.material.SnackBarHost
 import me.weishu.kernelsu.ui.component.material.TopBarBackButton
 import me.weishu.kernelsu.ui.component.material.expressiveTopAppBarColors
-import me.weishu.kernelsu.ui.util.LkmSelection
 
 /**
  * @author weishu
@@ -83,78 +77,24 @@ internal fun InstallScreenMaterial(
             SelectInstallMethod(
                 state = uiState,
                 onSelected = actions.onSelectMethod,
-                onDownloadFile = actions.onDownloadFile,
                 onSelectBootImage = actions.onSelectBootImage,
             )
 
             SegmentedColumn(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 content = buildList {
-                    val isDownload = uiState.installMethod is InstallMethod.DownloadFile
-                    val partitionItems = if (isDownload) {
-                        uiState.remoteDisplayPartitions
-                    } else {
-                        uiState.displayPartitions
-                    }
-                    val partitionIndex = if (isDownload) {
-                        uiState.remotePartitionSelectionIndex
-                    } else {
-                        uiState.partitionSelectionIndex
-                    }
-                    if (partitionItems.isNotEmpty()) add {
+                    if (uiState.displayPartitions.isNotEmpty()) add {
                         SegmentedDropdownItem(
                             enabled = uiState.canSelectPartition,
-                            items = partitionItems,
-                            selectedIndex = partitionIndex,
-                            title = if (isDownload) {
+                            items = uiState.displayPartitions,
+                            selectedIndex = uiState.partitionSelectionIndex,
+                            title = if (uiState.slotSuffix.isEmpty()) {
                                 stringResource(R.string.install_select_partition)
                             } else {
                                 "${stringResource(R.string.install_select_partition)} (${uiState.slotSuffix})"
                             },
                             onItemSelected = actions.onSelectPartition,
                             icon = Icons.Filled.Edit
-                        )
-                    }
-                    if (uiState.canForceBackup) add {
-                        SegmentedCheckboxItem(
-                            title = stringResource(R.string.install_force_backup),
-                            summary = stringResource(R.string.install_force_backup_summary),
-                            onCheckedChange = actions.onSelectForceBackup,
-                            checked = uiState.forceBackup,
-                        )
-                    }
-                    add {
-                        SegmentedListItem(
-                            leadingContent = {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.DriveFileMove,
-                                    null
-                                )
-                            },
-                            headlineContent = { Text(stringResource(R.string.install_upload_lkm_file)) },
-                            supportingContent = {
-                                (uiState.lkmSelection as? LkmSelection.LkmUri)?.let {
-                                    Text(
-                                        stringResource(
-                                            R.string.selected_lkm,
-                                            it.uri.lastPathSegment ?: "(file)"
-                                        )
-                                    )
-                                }
-                            },
-                            trailingContent = {
-                                if (uiState.lkmSelection is LkmSelection.LkmUri) {
-                                    IconButton(onClick = actions.onClearLkm) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = stringResource(android.R.string.cancel)
-                                        )
-                                    }
-                                } else {
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-                                }
-                            },
-                            onClick = actions.onUploadLkm
                         )
                     }
                 }
@@ -182,49 +122,34 @@ internal fun InstallScreenMaterial(
                 }
                 item(visible = uiState.advancedOptionsShown) {
                     SegmentedCheckboxItem(
-                        title = stringResource(id = R.string.allow_shell),
-                        summary = stringResource(id = R.string.allow_shell_summary),
-                        checked = uiState.allowShell,
-                        onCheckedChange = actions.onSelectAllowShell,
+                        title = stringResource(id = R.string.install_keep_verity),
+                        summary = stringResource(id = R.string.install_keep_verity_summary),
+                        checked = uiState.keepVerity,
+                        onCheckedChange = actions.onSelectKeepVerity,
                     )
                 }
                 item(visible = uiState.advancedOptionsShown) {
                     SegmentedCheckboxItem(
-                        title = stringResource(id = R.string.enable_adb),
-                        summary = stringResource(id = R.string.enable_adb_summary),
-                        checked = uiState.enableAdb,
-                        onCheckedChange = actions.onSelectEnableAdb,
+                        title = stringResource(id = R.string.install_keep_forceencrypt),
+                        summary = stringResource(id = R.string.install_keep_forceencrypt_summary),
+                        checked = uiState.keepForceEncrypt,
+                        onCheckedChange = actions.onSelectKeepForceEncrypt,
                     )
                 }
                 item(visible = uiState.advancedOptionsShown) {
                     SegmentedCheckboxItem(
-                        title = stringResource(id = R.string.install_block_modules),
-                        summary = stringResource(id = R.string.install_block_modules_warning),
-                        checked = uiState.blockModulesEnabled,
-                        onCheckedChange = actions.onSelectBlockModules,
+                        title = stringResource(id = R.string.install_patch_vbmeta_flag),
+                        summary = stringResource(id = R.string.install_patch_vbmeta_flag_summary),
+                        checked = uiState.patchVbmetaFlag,
+                        onCheckedChange = actions.onSelectPatchVbmetaFlag,
                     )
                 }
-                item(visible = uiState.advancedOptionsShown && uiState.blockModulesEnabled) {
-                    OutlinedTextField(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        value = uiState.blockModules,
-                        onValueChange = actions.onBlockModulesChange,
-                        label = { Text(stringResource(id = R.string.install_block_modules_list)) },
-                        supportingText = {
-                            Text(
-                                stringResource(
-                                    if (uiState.blockModulesValid) {
-                                        R.string.install_block_modules_summary
-                                    } else {
-                                        R.string.install_block_modules_invalid
-                                    }
-                                )
-                            )
-                        },
-                        isError = !uiState.blockModulesValid,
-                        singleLine = true,
+                item(visible = uiState.advancedOptionsShown) {
+                    SegmentedCheckboxItem(
+                        title = stringResource(id = R.string.install_recovery_mode),
+                        summary = stringResource(id = R.string.install_recovery_mode_summary),
+                        checked = uiState.recoveryMode,
+                        onCheckedChange = actions.onSelectRecoveryMode,
                     )
                 }
             }
@@ -232,7 +157,7 @@ internal fun InstallScreenMaterial(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                enabled = uiState.installMethod != null && uiState.blockModulesValid,
+                enabled = uiState.installMethod != null,
                 onClick = actions.onNext
             ) { Text(stringResource(R.string.install_next)) }
         }
@@ -243,7 +168,6 @@ internal fun InstallScreenMaterial(
 private fun SelectInstallMethod(
     state: InstallUiState,
     onSelected: (InstallMethod) -> Unit,
-    onDownloadFile: () -> Unit,
     onSelectBootImage: () -> Unit,
 ) {
     val confirmDialog = rememberConfirmDialog(
@@ -258,7 +182,6 @@ private fun SelectInstallMethod(
     val onClick = { option: InstallMethod ->
         when (option) {
             is InstallMethod.SelectFile -> onSelectBootImage()
-            is InstallMethod.DownloadFile -> onDownloadFile()
             is InstallMethod.DirectInstall -> onSelected(option)
             is InstallMethod.DirectInstallToInactiveSlot -> confirmDialog.showConfirm(dialogTitle, dialogContent)
         }
@@ -271,7 +194,11 @@ private fun SelectInstallMethod(
                 {
                     SegmentedRadioItem(
                         title = stringResource(option.label),
-                        summary = option.summary,
+                        summary = when (option) {
+                            is InstallMethod.SelectFile -> option.summary
+                            is InstallMethod.DirectInstall -> stringResource(R.string.install_direct_summary)
+                            is InstallMethod.DirectInstallToInactiveSlot -> stringResource(R.string.install_inactive_slot_summary)
+                        },
                         selected = option.javaClass == state.installMethod?.javaClass,
                         onClick = { onClick(option) }
                     )

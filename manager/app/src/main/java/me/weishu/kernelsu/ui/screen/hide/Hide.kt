@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -131,6 +132,28 @@ private fun setWhitelist(enabled: Boolean) {
     }
 }
 
+// 0 = 不使用（交给其他模块/方式），1 = Zygisk Assistant，2 = Shamiko
+private fun setHidingMode(mode: Int) {
+    val za = "/data/adb/modules/zygisk-assistant"
+    val sh = "/data/adb/modules/zygisk_shamiko"
+    when (mode) {
+        1 -> {
+            shellOut("[ -d $za ] && rm -f $za/disable")
+            shellOut("[ -d $sh ] && touch $sh/disable")
+        }
+
+        2 -> {
+            shellOut("[ -d $sh ] && rm -f $sh/disable")
+            shellOut("[ -d $za ] && touch $za/disable")
+        }
+
+        else -> {
+            shellOut("[ -d $za ] && touch $za/disable")
+            shellOut("[ -d $sh ] && touch $sh/disable")
+        }
+    }
+}
+
 @Composable
 fun HidePager(bottomInnerPadding: Dp) {
     val scope = rememberCoroutineScope()
@@ -158,6 +181,31 @@ fun HidePager(bottomInnerPadding: Dp) {
         ) {
             Text("隐藏", style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = { reload++ }) { Text("刷新") }
+        }
+
+        val hidingMode = when {
+            current?.zygiskAssistant?.installed == true && !current.zygiskAssistant.disabled -> 1
+            current?.shamiko?.installed == true && !current.shamiko.disabled -> 2
+            else -> 0
+        }
+        val selectMode: (Int) -> Unit = { mode ->
+            scope.launch(Dispatchers.IO) {
+                setHidingMode(mode)
+                withContext(Dispatchers.Main) { reload++ }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("隐藏方式", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Zygisk Assistant 和 Shamiko 二选一（同时启用会冲突）；也可以都不使用，交给其他模块或方式隐藏。切换后需重启生效。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                HidingModeRow("Zygisk Assistant", 1, hidingMode, current?.zygiskAssistant, selectMode)
+                HidingModeRow("Shamiko", 2, hidingMode, current?.shamiko, selectMode)
+                HidingModeRow("不使用（用其他方式隐藏）", 0, hidingMode, null, selectMode)
+            }
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -272,6 +320,42 @@ fun HidePager(bottomInnerPadding: Dp) {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun HidingModeRow(
+    title: String,
+    value: Int,
+    selected: Int,
+    status: ModuleStatus?,
+    onSelect: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelect(value) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected == value,
+            onClick = { onSelect(value) }
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (status != null) {
+                Text(
+                    when {
+                        !status.installed -> "未安装"
+                        status.disabled -> "已安装 ${status.version}（已禁用）"
+                        else -> "已安装 ${status.version}（启用中）"
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                Text("两个模块都保持禁用", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
