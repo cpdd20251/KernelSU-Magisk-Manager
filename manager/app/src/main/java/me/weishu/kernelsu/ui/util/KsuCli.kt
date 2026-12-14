@@ -258,7 +258,18 @@ fun flashModule(
             return FlashResult(1, message, false)
         }
         val cmd = "magisk --install-module ${file.absolutePath}"
-        val result = flashWithIO(cmd, onStdout, onStderr)
+        var result = flashWithIO(cmd, onStdout, onStderr)
+        if (result.code != 0) {
+            val output = (result.out + result.err).joinToString("\n")
+            if (output.contains("unsupported root platform", ignoreCase = true)) {
+                // KernelSU/APatch-only installers (e.g. the Hybrid Mount metamodule)
+                // abort unless $KSU/$APATCH is set. Retry with KSU=true so their
+                // customize.sh takes the KernelSU branch; Magisk does the actual
+                // install either way.
+                onStdout("! 模块安装脚本要求 KernelSU/APatch 环境，使用兼容模式重试")
+                result = flashWithIO("KSU=true $cmd", onStdout, onStderr)
+            }
+        }
         Log.i("KernelSU", "install module $uri result: $result")
         return FlashResult(result)
     } finally {

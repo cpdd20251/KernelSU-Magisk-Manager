@@ -102,11 +102,16 @@ fun saveLog(
             val format = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.getDefault())
             val date = format.format(Date())
             val file = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                me.weishu.kernelsu.ui.screen.flash.logDir(),
                 "KernelSU_module_action_log_${date}.log"
             )
-            file.writeText(logContent.toString())
-            showMessage("Log saved to ${file.absolutePath}")
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(logContent.toString())
+                showMessage("Log saved to ${file.absolutePath}")
+            } catch (e: java.io.IOException) {
+                showMessage("Failed to save log: ${e.message}")
+            }
         }
     }
 }

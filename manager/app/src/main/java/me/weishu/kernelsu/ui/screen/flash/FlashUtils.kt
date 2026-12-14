@@ -1,6 +1,7 @@
 package me.weishu.kernelsu.ui.screen.flash
 
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import me.weishu.kernelsu.R
+import me.weishu.kernelsu.ksuApp
 import me.weishu.kernelsu.ui.util.FlashResult
 import me.weishu.kernelsu.ui.util.LkmSelection
 import me.weishu.kernelsu.ui.util.downloadBoot
@@ -37,6 +39,7 @@ import me.weishu.kernelsu.ui.util.installBoot
 import me.weishu.kernelsu.ui.util.restoreBoot
 import me.weishu.kernelsu.ui.util.uninstallPermanently
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -218,15 +221,29 @@ fun saveLog(
         scope.launch {
             val format = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.getDefault())
             val date = format.format(Date())
-            val file = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "KernelSU_install_log_${date}.log"
-            )
-            file.writeText(logContent.toString())
-            showMessage("Log saved to ${file.absolutePath}")
+            val file = File(logDir(), "KernelSU_install_log_${date}.log")
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(logContent.toString())
+                showMessage("Log saved to ${file.absolutePath}")
+            } catch (e: IOException) {
+                showMessage("Failed to save log: ${e.message}")
+            }
         }
     }
 }
+
+/**
+ * Public Download only accepts direct file writes from API 29; on 8.x that
+ * needs WRITE_EXTERNAL_STORAGE (which the app does not request), so fall back
+ * to the app-specific Downloads directory there.
+ */
+internal fun logDir(): File =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    } else {
+        ksuApp.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ksuApp.filesDir
+    }
 
 private const val JAILBREAK_WARNING_COUNTDOWN = 10
 
