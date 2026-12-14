@@ -303,13 +303,52 @@ class DownloadService : Service() {
                 checkActive = { ensureActive() },
             )
         }
-        return Uri.fromFile(file)
+        // The verified file now lives in app-private storage, which the user can
+        // neither see nor reach. Move it into the public Download folder (via
+        // root: on 8.x the app has no WRITE_EXTERNAL_STORAGE to do it itself) so
+        // the download shows up where normal downloads do.
+        return publishToPublicDownloads(file, fileName)
     }
+
+    /**
+     * Root-shell `cp + chmod + rm`: one compound command so the private copy is
+     * only deleted after the public one exists. If root is unavailable or the
+     * move fails, keep the verified private file — installation still works
+     * from it, it just isn't user-visible.
+     */
+    private fun publishToPublicDownloads(file: File, fileName: String): Uri {
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val dest = File(dir, fileName)
+        val command = "cp '${file.absolutePath}' '${dest.absolutePath}' && chmod 0644 '${dest.absolutePath}' && rm -f '${file.absolutePath}' && rmdir '${file.parentFile?.absolutePath ?: ""}' 2>/dev/null"
+        val moved = runCatching {
+            getRootShell().newJob().add(command).exec().code == 0 &&
+                dest.exists() && !file.exists()
+        }.getOrDefault(false)
+        return if (moved) {
+            Log.i("DownloadService", "Moved registry download to public Download: $dest")
+            Uri.fromFile(dest)
+        } else {
+            Log.w("DownloadService", "Could not publish $file to public Download, keeping private copy")
+            Uri.fromFile(file)
+        }
+    }
+
+    private fun publicDownloadsDir(): File =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
 
     private fun deleteDownload(uri: Uri) {
         runCatching {
             if (uri.scheme == "file") {
-                uri.path?.let { RegistryDownloadStore.delete(registryStoreRoot(), File(it)) }
+                val path = uri.path
+                    ?: return@runCatching
+                val file = File(path)
+                // Public-Download copy (moved there by publishToPublicDownloads):
+                // removing it on 8.x still needs root, so use the root shell.
+                if (file.absolutePath.startsWith(publicDownloadsDir().absolutePath)) {
+                    getRootShell().newJob().add("rm -f '$path'").exec()
+                    return@runCatching
+                }
+                RegistryDownloadStore.delete(registryStoreRoot(), file)
                 return@runCatching
             }
             contentResolver.delete(uri, null, null)
