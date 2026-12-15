@@ -258,14 +258,20 @@ fun flashModule(
             return FlashResult(1, message, false)
         }
         val cmd = "magisk --install-module ${file.absolutePath}"
-        var result = flashWithIO(cmd, onStdout, onStderr)
-        if (result.code != 0) {
+        // Some modules only install under a KernelSU/APatch environment: their
+        // customize.sh aborts unless $KSU/$APATCH is set, but a Magisk backend never
+        // sets those. Pre-detect such zips (by sniffing the install script) and run
+        // them under `KSU=true` from the start, so a plain official zip installs in
+        // one shot — users only ever have the unmodified original package.
+        val needsKernelSU = requiresKernelSUCompat(file)
+        val firstCmd = if (needsKernelSU) "KSU=true $cmd" else cmd
+        Log.i("KernelSU", "install module $uri ksuCompat=$needsKernelSU")
+        var result = flashWithIO(firstCmd, onStdout, onStderr)
+        if (!needsKernelSU && result.code != 0) {
+            // Detection missed a variant: retry under the KernelSU env once the
+            // module explicitly reports it is unsupported.
             val output = (result.out + result.err).joinToString("\n")
             if (output.contains("unsupported root platform", ignoreCase = true)) {
-                // KernelSU/APatch-only installers (e.g. the Hybrid Mount metamodule)
-                // abort unless $KSU/$APATCH is set. Retry with KSU=true so their
-                // customize.sh takes the KernelSU branch; Magisk does the actual
-                // install either way.
                 onStdout("! 模块安装脚本要求 KernelSU/APatch 环境，使用兼容模式重试")
                 result = flashWithIO("KSU=true $cmd", onStdout, onStderr)
             }
@@ -276,6 +282,30 @@ fun flashModule(
         file.delete()
     }
 }
+
+/**
+ * A module's install script only runs on a KernelSU/APatch root when it hard
+ * gates on the environment that ksud sets but Magisk never does — the tell is
+ * the `! unsupported root platform` abort (the canonical message these
+ * KernelSU-only installers emit). Dual-support modules (they check `$KSU` to
+ * branch but also accept plain Magisk) do NOT carry that abort, so they keep
+ * their normal install path. Sniff every `customize.sh`/`metainstall.sh` in the
+ * zip — possibly nested under a top-level folder — for that abort string.
+ */
+private fun requiresKernelSUCompat(zip: File): Boolean =
+    runCatching {
+        java.util.zip.ZipFile(zip).use { zf ->
+            zf.entries().asSequence()
+                .map { it.name }
+                .filter { it.endsWith("/customize.sh") || it.endsWith("/metainstall.sh") ||
+                    it == "customize.sh" || it == "metainstall.sh" }
+                .any { name ->
+                    val entry = zf.getEntry(name) ?: return@any false
+                    zf.getInputStream(entry).use { it.readBytes().decodeToString() }
+                        .contains("unsupported root platform")
+                }
+        }
+    }.getOrDefault(false)
 
 fun runModuleAction(
     moduleId: String, onStdout: (String) -> Unit, onStderr: (String) -> Unit
